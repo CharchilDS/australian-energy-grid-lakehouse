@@ -19,7 +19,7 @@ equivalent to about 0.029 MW average power.
 - Select records by their interval timestamps. The 2024 price archive includes a label on 1 January 2025.
 - Use Dispatch Interval for price lookup. Extracted At is a separate field.
 - Verify the WA price timestamp's timezone and whether both WA feeds label the same interval boundary.
-- Check price-key uniqueness across the full sample before joining. The 08:00 lookup tested one label.
+- All 288 SCADA clock labels in the 1 November 2024 sample matched exactly one market price row. No matched energy price was blank.
 
 ## Source files
 
