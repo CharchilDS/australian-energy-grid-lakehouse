@@ -28,3 +28,12 @@ equivalent to about 0.029 MW average power.
 * [WA facility SCADA ZIP](https://data.wa.aemo.com.au/public/market-data/wemde/facilityScada/previous/FacilityScada_20241101.zip)
 * [WA market-clearing prices CSV](https://data.wa.aemo.com.au/public/public-data/datafiles/market-clearing-prices-csv/MarketClearingPrices-2024.csv)
 
+
+## Regional coverage and WA demand
+
+- November 2024 NEM coverage: VIC1, NSW1, QLD1 and SA1 each had 8,640 records with the same column names. Each region had zero missing, unexpected or duplicated interval labels and zero rows assigned to the wrong region.
+- For the SWIS interval starting 1 November 2024 at 08:00 AWST, AEMO reported operational demand of 1,631.73 MW, operational withdrawal of -22.10 MW and unscheduled operational demand of 1,609.63 MW. The energy clearing price for that interval was 45.31 AUD/MWh.
+- In both inspected WA rows, operational demand plus signed operational withdrawal equalled unscheduled operational demand. This arithmetic has been checked on two rows.
+- Keep the WA Operational Demand and NEM TOTALDEMAND field names visible in comparisons until their measurement definitions have been reconciled.
+
+[WA operational demand and withdrawal CSV](https://data.wa.aemo.com.au/public/public-data/datafiles/operational-demand-withdrawal-csv/OperationalDemandWithdrawal-2024.csv)
