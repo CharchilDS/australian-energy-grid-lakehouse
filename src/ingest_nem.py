@@ -1,10 +1,12 @@
 ﻿import argparse
+import csv
 import hashlib
+import io
 from urllib.request import urlopen
 
-from azure.core.exceptions import ResourceExistsError
 from azure.identity import AzureCliCredential
-from azure.storage.blob import BlobClient
+
+from landing_storage import land_publication
 
 
 ACCOUNT_URL = "https://stcharchilenergygrid.blob.core.windows.net"
@@ -13,36 +15,25 @@ SOURCE_BASE = "https://www.nemweb.com.au/Reports/CURRENT/WebData/NEM/PRICEANDDEM
 
 
 def land_month(region, year, month):
-    period = f"{year:04d}{month:02d}"
-    filename = f"PRICE_AND_DEMAND_{period}_{region}.CSV"
+    filename = f"PRICE_AND_DEMAND_{year:04d}{month:02d}_{region}.CSV"
     source_url = f"{SOURCE_BASE}/{filename}"
     blob_path = f"nem/{region}/{year:04d}/{month:02d}/{filename}"
 
     with urlopen(source_url, timeout=60) as response:
         content = response.read()
 
-    header = content.decode("utf-8-sig").splitlines()[:1]
-    if not header or "SETTLEMENTDATE" not in header[0].split(","):
-        raise ValueError(f"Expected a NEM price and demand CSV from {source_url}")
-
-    digest = hashlib.sha256(content).hexdigest()
+    with io.TextIOWrapper(io.BytesIO(content), encoding="utf-8-sig", newline="") as text:
+        header = next(csv.reader(text), [])
+        if "SETTLEMENTDATE" not in header:
+            raise ValueError(f"Expected a NEM price and demand CSV from {source_url}")
 
     with AzureCliCredential() as credential:
-        with BlobClient(ACCOUNT_URL, CONTAINER, blob_path, credential=credential) as blob:
-            try:
-                blob.upload_blob(content, overwrite=False, metadata={"sha256": digest})
-                result = "Uploaded"
-            except ResourceExistsError:
-                stored_content = blob.download_blob().readall()
-                if hashlib.sha256(stored_content).hexdigest() != digest:
-                    raise SystemExit(
-                        f"Source content has changed: {source_url}\n"
-                        f"Existing Azure file preserved: {CONTAINER}/{blob_path}"
-                    )
-                result = "Skipped identical file"
+        result, stored_path = land_publication(
+            ACCOUNT_URL, CONTAINER, blob_path, content, source_url, credential
+        )
 
-    print(f"{result}: {CONTAINER}/{blob_path}")
-    print(f"Bytes: {len(content):,} | SHA-256: {digest}")
+    print(f"{result}: {CONTAINER}/{stored_path}")
+    print(f"Bytes: {len(content):,} | SHA-256: {hashlib.sha256(content).hexdigest()}")
 
 
 if __name__ == "__main__":

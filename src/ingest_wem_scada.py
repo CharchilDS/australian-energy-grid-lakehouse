@@ -1,14 +1,13 @@
 ﻿import argparse
-import hashlib
 import io
 import json
 from datetime import date
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from azure.core.exceptions import ResourceExistsError
 from azure.identity import AzureCliCredential
-from azure.storage.blob import BlobClient
+
+from landing_storage import land_publication
 
 
 ACCOUNT_URL = "https://stcharchilenergygrid.blob.core.windows.net"
@@ -33,22 +32,12 @@ def land_day(trading_day):
     if not isinstance(readings, list) or not readings:
         raise ValueError(f"No facility readings found in {member_name}")
 
-    digest = hashlib.sha256(content).hexdigest()
     with AzureCliCredential() as credential:
-        with BlobClient(ACCOUNT_URL, CONTAINER, blob_path, credential=credential) as blob:
-            try:
-                blob.upload_blob(content, overwrite=False, metadata={"sha256": digest})
-                result = "Uploaded"
-            except ResourceExistsError:
-                stored = blob.download_blob().readall()
-                if hashlib.sha256(stored).hexdigest() != digest:
-                    raise SystemExit(
-                        f"Archive bytes have changed: {source_url}\n"
-                        f"Existing Azure archive preserved: {CONTAINER}/{blob_path}"
-                    )
-                result = "Skipped identical archive"
+        result, stored_path = land_publication(
+            ACCOUNT_URL, CONTAINER, blob_path, content, source_url, credential
+        )
 
-    print(f"{result}: {CONTAINER}/{blob_path}")
+    print(f"{result}: {CONTAINER}/{stored_path}")
     print(f"JSON member: {member_name}")
     print(f"Facility readings: {len(readings):,}")
 
