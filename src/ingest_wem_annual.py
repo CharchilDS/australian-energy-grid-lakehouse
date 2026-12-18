@@ -1,12 +1,11 @@
 ﻿import argparse
 import csv
-import hashlib
 import io
 from urllib.request import urlopen
 
-from azure.core.exceptions import ResourceExistsError
 from azure.identity import AzureCliCredential
-from azure.storage.blob import BlobClient
+
+from landing_storage import land_publication
 
 
 ACCOUNT_URL = "https://stcharchilenergygrid.blob.core.windows.net"
@@ -44,21 +43,10 @@ def land_annual_csv(feed, year, credential):
         if next(reader, None) is None:
             raise ValueError(f"{filename} contains a header but no data rows.")
 
-    digest = hashlib.sha256(content).hexdigest()
-    with BlobClient(ACCOUNT_URL, CONTAINER, blob_path, credential=credential) as blob:
-        try:
-            blob.upload_blob(content, overwrite=False, metadata={"sha256": digest})
-            result = "Uploaded"
-        except ResourceExistsError:
-            stored = blob.download_blob().readall()
-            if hashlib.sha256(stored).hexdigest() != digest:
-                raise SystemExit(
-                    f"Source publication changed: {source_url}\n"
-                    f"Existing Azure file preserved: {CONTAINER}/{blob_path}"
-                )
-            result = "Skipped identical file"
-
-    print(f"{result}: {CONTAINER}/{blob_path}")
+    result, stored_path = land_publication(
+        ACCOUNT_URL, CONTAINER, blob_path, content, source_url, credential
+    )
+    print(f"{result}: {CONTAINER}/{stored_path}")
     print(f"Verified columns: Dispatch Interval, {measure} | Bytes: {len(content):,}")
 
 
