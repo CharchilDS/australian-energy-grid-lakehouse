@@ -1,4 +1,5 @@
 ﻿import argparse
+from contextlib import nullcontext
 import io
 import json
 from datetime import date
@@ -39,14 +40,14 @@ def fetch_scada(trading_day):
     return json_name, json_url, content, json.loads(content)
 
 
-def land_day(trading_day):
+def land_day(trading_day, credential=None):
     filename, source_url, content, document = fetch_scada(trading_day)
     readings = document["data"]["facilityScadaDispatchIntervals"]
     if not isinstance(readings, list) or not readings:
         raise ValueError(f"No facility readings found in {filename}")
 
     blob_path = f"wem/facility_scada/{trading_day:%Y/%m/%d}/{filename}"
-    with AzureCliCredential() as credential:
+    with (AzureCliCredential() if credential is None else nullcontext(credential)) as credential:
         result, stored_path = land_publication(
             ACCOUNT_URL, CONTAINER, blob_path, content, source_url, credential
         )

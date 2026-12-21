@@ -1,4 +1,5 @@
 ﻿import argparse
+from contextlib import nullcontext
 import csv
 import hashlib
 import io
@@ -14,7 +15,7 @@ CONTAINER = "landing"
 SOURCE_BASE = "https://www.nemweb.com.au/Reports/CURRENT/WebData/NEM/PRICEANDDEMAND"
 
 
-def land_month(region, year, month):
+def land_month(region, year, month, credential=None):
     filename = f"PRICE_AND_DEMAND_{year:04d}{month:02d}_{region}.CSV"
     source_url = f"{SOURCE_BASE}/{filename}"
     blob_path = f"nem/{region}/{year:04d}/{month:02d}/{filename}"
@@ -27,7 +28,7 @@ def land_month(region, year, month):
         if "SETTLEMENTDATE" not in header:
             raise ValueError(f"Expected a NEM price and demand CSV from {source_url}")
 
-    with AzureCliCredential() as credential:
+    with (AzureCliCredential() if credential is None else nullcontext(credential)) as credential:
         result, stored_path = land_publication(
             ACCOUNT_URL, CONTAINER, blob_path, content, source_url, credential
         )
