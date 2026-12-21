@@ -1,0 +1,36 @@
+bundle:
+  name: australian-energy-grid-backfill
+
+sync:
+  include:
+    - bronze.py
+    - silver.py
+    - reconcile.py
+
+targets:
+  backfill:
+    default: true
+
+resources:
+  jobs:
+    historical:
+      name: australian-energy-grid-historical-backfill
+      max_concurrent_runs: 1
+      timeout_seconds: 7200
+      performance_target: STANDARD
+      tasks:
+        - task_key: bronze
+          notebook_task:
+            notebook_path: ./bronze.py
+          max_retries: 1
+          min_retry_interval_millis: 60000
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          notebook_task:
+            notebook_path: ./silver.py
+        - task_key: reconcile
+          depends_on:
+            - task_key: silver
+          notebook_task:
+            notebook_path: ./reconcile.py

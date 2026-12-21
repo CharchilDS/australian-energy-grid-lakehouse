@@ -2,3 +2,6 @@
 __pycache__/
 .venv/
 *.pyc
+
+.backfill-run/
+.databricks/
