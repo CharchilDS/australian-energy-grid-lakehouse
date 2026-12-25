@@ -17,9 +17,10 @@ class GoldBuild(unittest.TestCase):
             build_gold.build_gold(out)
             text = (out / "gold.py").read_text(encoding="utf-8")
             self.assertEqual([p.name for p in out.iterdir()], ["gold.py"])
-            self.assertEqual(text.count("CREATE TABLE IF NOT EXISTS energy_prod.gold."), 6)
+            self.assertNotRegex(text, r"(?i)\b(?:CREATE|ALTER|DROP)\s+(?:OR REPLACE\s+)?(?:TABLE|VIEW|SCHEMA)\b")
             self.assertEqual(text.count("MERGE INTO energy_prod.gold."), 6)
-            self.assertIn("CREATE OR REPLACE VIEW energy_prod.gold.vw_daily_duck_curve", text)
+            self.assertIn('spark.table("energy_prod.gold.vw_daily_duck_curve")', text)
+            self.assertIn('spark.conf.set("spark.sql.session.timeZone", "UTC")', text)
             for marker in ("1558080", "22644576", "5410", "== 79", "== 89",
                            ".show(", "toPandas", "matplotlib", "rerun =", "2026-12-17"):
                 self.assertNotIn(marker, text)
