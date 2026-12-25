@@ -48,6 +48,9 @@ def land_annual_csv(feed, year, credential):
     )
     print(f"{result}: {CONTAINER}/{stored_path}")
     print(f"Verified columns: Dispatch Interval, {measure} | Bytes: {len(content):,}")
+    # Let the daily runner inspect the exact snapshot we just landed.
+    if feed == "operational_demand":
+        return content
 
 
 if __name__ == "__main__":

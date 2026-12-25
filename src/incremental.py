@@ -57,11 +57,12 @@ def run_incremental(as_of, lookback_days, last_complete=None, dry_run=False):
 
     missing = []
     completed = 0
+    demand_snapshots = {}
 
     def check(label, uploader, *args):
         nonlocal completed
         try:
-            uploader(*args)
+            result = uploader(*args)
         except HTTPError as error:
             if error.code != 404:
                 raise
@@ -69,6 +70,7 @@ def run_incremental(as_of, lookback_days, last_complete=None, dry_run=False):
             print(f"Source returned HTTP 404: {label}")
         else:
             completed += 1
+            return result
 
     with AzureCliCredential() as credential:
         for year, month in nem_months:
@@ -76,7 +78,9 @@ def run_incremental(as_of, lookback_days, last_complete=None, dry_run=False):
                 check(f"NEM {region} {year}-{month:02d}", land_month, region, year, month, credential)
         for year in wem_years:
             for feed in FEEDS:
-                check(f"WA {feed} {year}", land_annual_csv, feed, year, credential)
+                snapshot = check(f"WA {feed} {year}", land_annual_csv, feed, year, credential)
+                if feed == "operational_demand":
+                    demand_snapshots[year] = snapshot
 
         for day in scada_days:
             check(f"WA SCADA {day}", land_day, day, credential)
@@ -84,6 +88,7 @@ def run_incremental(as_of, lookback_days, last_complete=None, dry_run=False):
     print(f"Incremental run: {completed} publications checked; {len(missing)} unavailable.")
     if missing:
         raise SystemExit("Incomplete run. Recheck these publications: " + ", ".join(missing))
+    return demand_snapshots
 
 
 if __name__ == "__main__":

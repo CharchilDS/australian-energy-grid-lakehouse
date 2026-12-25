@@ -4,7 +4,9 @@ import json
 import os
 import subprocess
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
+import csv
+import io
 
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceNotFoundError
@@ -82,11 +84,43 @@ def wait_for_reports(run_id, through):
 
     silver, gold = report("reconcile"), report("gold")
     if (silver["through_date"] != through
+            or gold["through_date"] != through
             or gold["fact_market_intervals"]["rows"] != silver["nem_price_demand"] + silver["wem_operational_demand"]
             or gold["fact_facility_energy"]["rows"] != silver["wem_facility_scada_readings"]
             or gold["duck_curve_days"] <= 0):
         raise ValueError("Run reports disagree. Watermark unchanged.")
     return {"through_date": through, "run_id": run_id, "silver": silver, "gold": gold}
+
+
+def demand_cutoff(snapshots, days, last):
+    """A trading day runs from 08:00 AWST through 07:55 the next morning."""
+    step = timedelta(minutes=5)
+    first = datetime.combine(days[0], datetime.min.time()) + timedelta(hours=8)
+    stop = first + timedelta(days=len(days))
+    slots = set()
+    for year in sorted({day.year for day in days}):
+        with io.TextIOWrapper(io.BytesIO(snapshots[year]), encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                stamp = datetime.strptime(row["Dispatch Interval"].strip(), "%d/%m/%Y %H:%M:%S")
+                if not first <= stamp < stop:
+                    continue
+                if stamp in slots or stamp.second or stamp.minute % 5 or not row["Operational Demand"].strip():
+                    raise ValueError(f"Invalid or duplicate demand interval at {stamp} AWST")
+                slots.add(stamp)
+    if not slots:
+        raise ValueError("No demand intervals in the planned window. Check the annual feed.")
+    latest = max(slots)
+    absent = int((stop - first) / step) - len(slots)
+    print(f"Demand snapshot: latest in window {latest} AWST, missing intervals {absent}", flush=True)
+    if first + (len(slots) - 1) * step != latest:
+        gap = next(first + i * step for i in range(len(slots)) if first + i * step not in slots)
+        raise ValueError(f"Interior demand gap at {gap} AWST. Refusing to shorten coverage.")
+    complete = first.date() + timedelta(days=len(slots) // 288 - 1)
+    if complete < last:
+        raise ValueError("Demand snapshot would regress verified coverage.")
+    if complete < days[-1]:
+        print(f"Pending demand days: {complete + timedelta(days=1)} through {days[-1]}", flush=True)
+    return complete
 
 
 def refresh(blob, now, apply, run_id):
@@ -98,10 +132,12 @@ def refresh(blob, now, apply, run_id):
         raise ValueError("Catch-up exceeds 31 trading days. Review the gap before live ingestion.")
     if apply:
         check_idle()
-    run_incremental(now, 7, last, dry_run=not apply)
+    snapshots = run_incremental(now, 7, last, dry_run=not apply)
     if not apply:
         print("Preview complete. No landing writes, deployment or job run.")
         return
+    through = demand_cutoff(snapshots, days, last).isoformat()
+    print(f"Coverage to validate before Gold: {through}", flush=True)
     check_idle()
     db("bundle", "deploy", "-t", "daily", capture=False)
     summary = db("bundle", "summary", "-t", "daily")
@@ -113,6 +149,7 @@ def refresh(blob, now, apply, run_id):
     remote = db("api", "post", "/api/2.2/jobs/run-now", "--json", json.dumps(payload))["run_id"]
     print(f"{HOST}/jobs/{job_id}/runs/{remote}", flush=True)
     result = wait_for_reports(remote, through)
+    result["requested_through"] = days[-1].isoformat()
     print(json.dumps(result, indent=2))
     condition = {} if etag is None else dict(overwrite=True, etag=etag,
                                              match_condition=MatchConditions.IfNotModified)

@@ -99,6 +99,19 @@ class DailyBundle(unittest.TestCase):
         self.assertEqual(checks.count("dbutils.notebook.exit"), 1)
         self.assertIn("check_daily_view()", self.read("gold.py"))
 
+    def test_daily_gold_uses_only_bounded_sources(self):
+        gold = self.read("gold.py")
+        setup, queries = gold.split("date_bounds = spark.sql")
+        self.assertIn('dbutils.widgets.get("through_date")', setup)
+        self.assertEqual(setup.count('F.col("dispatch_interval_utc") < F.lit(exclusive)'), 3)
+        self.assertEqual(setup.count('F.col("interval_date") <= F.lit(end)'), 1)
+        self.assertNotIn("energy_prod.silver.", queries)
+        for table in ("nem_price_demand", "wem_market_clearing_prices",
+                      "wem_operational_demand", "wem_facility_scada_readings"):
+            self.assertIn(f'createOrReplaceTempView("verified_{table}")', setup)
+            self.assertIn(f'FROM verified_{table}', queries)
+            self.assertIn(f'"verified_{table}"', queries)
+
     def test_historical_unchanged(self):
         historical = self.out.parent/"historical"
         build(historical)
