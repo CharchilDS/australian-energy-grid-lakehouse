@@ -1,0 +1,67 @@
+name: Verify Azure and Databricks access
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  verify:
+    if: github.repository == 'CharchilDS/australian-energy-grid-lakehouse' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      AZURE_CORE_OUTPUT: none
+      EXPECTED_CLIENT: ${{ vars.AZURE_CLIENT_ID }}
+    steps:
+      - name: Sign in through GitHub OIDC
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check Azure identity and landing blob metadata
+        shell: python
+        run: |
+          import os, subprocess, uuid
+
+          def read(*args):
+              return subprocess.check_output(["az", *args, "--only-show-errors", "-o", "tsv"], text=True).strip()
+
+          client = read("account", "show", "--query", "user.name")
+          if uuid.UUID(client) != uuid.UUID(os.environ["EXPECTED_CLIENT"]):
+              raise SystemExit("Unexpected Azure CLI identity")
+          size = read("storage", "blob", "show", "--auth-mode", "login",
+                      "--account-name", "stcharchilenergygrid", "--container-name", "landing",
+                      "--name", "nem/VIC1/2024/01/PRICE_AND_DEMAND_202401_VIC1.CSV",
+                      "--query", "properties.contentLength")
+          if int(size) <= 0:
+              raise SystemExit("Empty NEM publication")
+          print("PASS: Azure identity and landing blob metadata")
+
+      - name: Check Databricks identity and Unity Catalog metadata
+        shell: python
+        run: |
+          import json, os, subprocess, uuid
+
+          def get(path):
+              host = "https://adb-7405611333957210.10.azuredatabricks.net"
+              return json.loads(subprocess.check_output([
+                  "az", "rest", "--method", "get", "--url", host + "/api/2.0/" + path,
+                  "--resource", "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d",
+                  "--only-show-errors", "-o", "json"
+              ], text=True))
+
+          me = get("preview/scim/v2/Me")
+          client = me.get("applicationId") or me.get("userName")
+          if not client or uuid.UUID(client) != uuid.UUID(os.environ["EXPECTED_CLIENT"]):
+              raise SystemExit("Unexpected Databricks principal")
+          print("PASS: Databricks identity")
+          for table in ("bronze.nem_price_demand", "silver.wem_operational_demand",
+                        "gold.fact_market_intervals", "gold.vw_daily_duck_curve"):
+              name = "energy_prod." + table
+              if get("unity-catalog/tables/" + name).get("full_name") != name:
+                  raise SystemExit("Unexpected metadata for " + name)
+              print("PASS: metadata for", name)
