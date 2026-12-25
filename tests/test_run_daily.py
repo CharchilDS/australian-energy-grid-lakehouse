@@ -1,12 +1,21 @@
 import json
 import sys
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "automation"))
 import run_daily as r
+
+
+def publication(count, skip=None):
+    start = datetime(2026, 12, 18, 8)
+    rows = ["Dispatch Interval,Operational Demand"]
+    for i in reversed(range(count)):
+        if i != skip:
+            rows.append(f"{start + timedelta(minutes=5*i):%d/%m/%Y %H:%M:%S},1200")
+    return {2026: ("\n".join(rows) + "\n").encode("utf-8-sig")}
 
 
 class Refresh(unittest.TestCase):
@@ -18,10 +27,11 @@ class Refresh(unittest.TestCase):
         self.blob.download_blob.side_effect = missing
         self.db = self.enterContext(patch.object(r, "db", side_effect=self.command))
         self.land = self.enterContext(patch.object(r, "run_incremental"))
+        self.land.return_value = publication(7 * 288)
         self.progress = dict.fromkeys(r.STEPS, "SUCCESS")
         self.silver = dict(through_date="2026-12-24", nem_price_demand=4,
                            wem_operational_demand=1, wem_facility_scada_readings=79)
-        self.gold = dict(fact_market_intervals={"rows": 5}, fact_facility_energy={"rows": 79},
+        self.gold = dict(through_date="2026-12-24", fact_market_intervals={"rows": 5}, fact_facility_energy={"rows": 79},
                          duck_curve_days=5)
         self.active = False
 
@@ -39,7 +49,7 @@ class Refresh(unittest.TestCase):
             return {"settings": {"name": r.JOB}}
         if action == "post":
             self.assertEqual(json.loads(args[-1]), dict(job_id=5, idempotency_token="energy-daily-42",
-                             job_parameters={"through_date": "2026-12-24"}))
+                             job_parameters={"through_date": self.silver["through_date"]}))
             return {"run_id": 9}
         if action == "get-run":
             return dict(state=dict(life_cycle_state="TERMINATED", result_state="SUCCESS"),
@@ -56,6 +66,36 @@ class Refresh(unittest.TestCase):
         r.refresh(self.blob, self.now, False, "42")
         self.land.assert_called_once_with(self.now, 7, r.END, dry_run=True)
         self.db.assert_not_called()
+        self.blob.upload_blob.assert_not_called()
+
+    def test_delayed_demand_publishes_only_complete_days(self):
+        self.land.return_value = publication(7 * 288 - 621)
+        self.silver["through_date"] = self.gold["through_date"] = "2026-12-21"
+        self.run_live()
+        saved = json.loads(self.blob.upload_blob.call_args.args[0])
+        self.assertEqual(saved["requested_through"], "2026-12-24")
+        self.assertEqual(saved["through_date"], "2026-12-21")
+
+    def test_interior_gap_stops_before_deployment(self):
+        self.land.return_value = publication(7 * 288, skip=80)
+        with self.assertRaisesRegex(ValueError, "Interior demand gap"):
+            self.run_live()
+        self.assertFalse(any(c.args[1] in ("deploy", "post") for c in self.db.call_args_list))
+        self.blob.upload_blob.assert_not_called()
+
+    def test_no_regression_or_duplicate_intervals(self):
+        days = r.plan_incremental(self.now, 7)[3]
+        with self.assertRaisesRegex(ValueError, "regress"):
+            r.demand_cutoff(publication(288), days, date(2026, 12, 19))
+        sample = publication(288)
+        sample[2026] += b"18/12/2026 08:00:00,1200\n"
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            r.demand_cutoff(sample, days, r.END)
+
+    def test_mismatched_gold_date_blocks_watermark(self):
+        self.gold["through_date"] = "2026-12-23"
+        with self.assertRaisesRegex(ValueError, "reports disagree"):
+            self.run_live()
         self.blob.upload_blob.assert_not_called()
 
     def test_first_success_creates_without_overwriting(self):
