@@ -43,6 +43,22 @@ raw_prices = spark.table("energy_prod.bronze.wem_market_clearing_prices").select
     F.to_utc_timestamp(F.try_to_timestamp(F.trim("dispatch_interval"), F.lit("dd/MM/yyyy HH:mm:ss")),
                        "+08:00").alias(key)).distinct()
 require(not raw_prices.join(prices, key, "left_anti").take(1), "Price intervals lost in Silver")
-bronze_count = spark.table("energy_prod.bronze.wem_facility_scada_readings").count()
-require(bronze_count == report["wem_facility_scada_readings"], "SCADA reconciliation failed")
+# Archive and current publications may contain the same measurements.
+# Recompute winning quantities independently of the Silver window selection.
+raw = spark.table("energy_prod.bronze.wem_facility_scada_readings")
+pub = spark.table("energy_prod.bronze.wem_facility_scada_publications").select(
+    "source_file", "content_sha256", "source_modified_at")
+keys = ["facility_code", key]
+expected_scada = (raw.join(pub, ["source_file", "content_sha256"], "left")
+    .select(F.upper(F.trim("facility_code")).alias("facility_code"),
+            F.try_to_timestamp(F.trim("dispatch_interval"),
+                               F.lit("yyyy-MM-dd'T'HH:mm:ssXXX")).alias(key),
+            F.expr("try_cast(trim(quantity_mwh) AS DECIMAL(38,18))").alias("qty"),
+            "source_modified_at")
+    .groupBy(*keys)
+    .agg(F.max_by("qty", "source_modified_at").alias("expected_qty"),
+         F.count_if(F.col("source_modified_at").isNull() | F.col("qty").isNull()).alias("bad")))
+wrong_scada = (expected_scada.join(scada.select(*keys, "quantity_mwh"), keys, "full_outer")
+    .where("bad > 0 OR expected_qty IS NULL OR quantity_mwh IS NULL OR expected_qty <> quantity_mwh"))
+require(not wrong_scada.take(1), "SCADA keys or signed quantities differ from latest Bronze history")
 dbutils.notebook.exit(json.dumps(report))

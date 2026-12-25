@@ -86,6 +86,10 @@ def check_rows(df):
             merge_code = merge_code.replace(guard, "(").replace(
                 "# Update only newer records with changed business values",
                 "# Update changed measurements after resolving landing order")
+        if i == 5:
+            # The historical sample notebook intentionally used insert-only SCADA.
+            silver.append((HERE / "scada_revisions.py").read_text(encoding="utf-8"))
+            merge_code = "merge_scada(spark, df_scada_silver, silver_table)"
         silver.append(merge_code)
     save("silver", silver)
     save("reconcile", [(HERE / "checks.py").read_text()])
