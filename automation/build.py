@@ -86,6 +86,11 @@ def check_rows(df):
             merge_code = merge_code.replace(guard, "(").replace(
                 "# Update only newer records with changed business values",
                 "# Update changed measurements after resolving landing order")
+        if i in (3, 4):
+            if i == 3:
+                silver.append((HERE / "annual_revisions.py").read_text(encoding="utf-8"))
+            profile = {3: "df_wem_prices_profile", 4: "df_wem_demand_profile"}[i]
+            merge_code = f"merge_annual(spark, {profile}, {frame}, silver_table)"
         if i == 5:
             # The historical sample notebook intentionally used insert-only SCADA.
             silver.append((HERE / "scada_revisions.py").read_text(encoding="utf-8"))

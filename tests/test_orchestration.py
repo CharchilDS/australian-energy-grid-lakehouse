@@ -1,3 +1,4 @@
+import ast
 import json
 from pathlib import Path
 import sys
@@ -37,7 +38,20 @@ class Pipeline(unittest.TestCase):
         silver = (run.BUNDLE/"silver.py").read_text()
         self.assertEqual(bronze.count("query.awaitTermination()"),5)
         self.assertEqual(bronze.count("checkpointLocation"),5)
-        self.assertEqual(silver.count(".execute()"),4)
+        # Two WEM feeds share one merge helper. Count executed paths, not source lines.
+        tree = ast.parse(silver)
+        helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+        def merges(node):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "execute":
+                    return 1
+                if isinstance(node.func, ast.Name) and node.func.id in helpers:
+                    return sum(merges(stmt) for stmt in helpers[node.func.id].body)
+            return sum(merges(child) for child in ast.iter_child_nodes(node))
+
+        self.assertEqual(sum(merges(stmt) for stmt in tree.body
+                             if not isinstance(stmt, ast.FunctionDef)), 4)
         self.assertNotIn("198144",silver)
         self.assertNotIn("display(",silver)
         self.assertNotIn("overwrite",bronze.lower())
