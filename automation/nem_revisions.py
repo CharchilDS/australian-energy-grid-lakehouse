@@ -26,6 +26,10 @@ FROM latest WHERE choice = 1
 """
 
 
+# binaryFile can prepend dbfs: to the Unity Catalog path recorded by Auto Loader.
+NEM_DBFS_PREFIX = r"^dbfs:(?=/Volumes/energy_prod/bronze/nem_landing/)"
+
+
 def resolve_nem(spark, candidates, target):
     from pyspark.sql import functions as F
 
@@ -35,12 +39,15 @@ def resolve_nem(spark, candidates, target):
              .option("recursiveFileLookup", "true")
              .option("pathGlobFilter", "*.[cC][sS][vV]")
              .load("/Volumes/energy_prod/bronze/nem_landing")
-             .select(F.col("_metadata.file_path").alias("source_file"),
+             .select(F.regexp_replace(F.col("_metadata.file_path"), NEM_DBFS_PREFIX, "").alias("source_file"),
                      F.col("modificationTime").alias("landed_at")))
     required = candidates.select("source_file").distinct()
     missing = required.join(times.where("landed_at IS NOT NULL"), "source_file", "left_anti")
-    if missing.take(1):
-        raise ValueError("NEM landing metadata missing for a Bronze file. Check volume paths.")
+    sample = missing.take(3)
+    if sample:
+        raise ValueError(f"NEM landing metadata missing for Bronze paths: {[r.source_file for r in sample]}")
+    if times.groupBy("source_file").count().where("count > 1").take(1):
+        raise ValueError("Multiple NEM landing records map to the same Bronze path.")
     if candidates.groupBy(*keys, "source_file").count().where("count > 1").take(1):
         raise ValueError("Duplicate NEM interval within one file. Check Bronze before merging.")
     if candidates.where("period_type <> 'TRADE' OR region NOT IN ('NSW1','VIC1','SA1','QLD1')").take(1):

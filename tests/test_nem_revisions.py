@@ -1,4 +1,5 @@
 """Exercise the exact portable SQL used in the generated notebook, without Azure."""
+import re
 import sqlite3
 import sys
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "automation"))
 import build
-from nem_revisions import NEM_SELECTION
+from nem_revisions import NEM_DBFS_PREFIX, NEM_SELECTION
 
 
 class NemRevisions(unittest.TestCase):
@@ -38,6 +39,26 @@ class NemRevisions(unittest.TestCase):
                     ('SA1', 3): (2, -5, 0), ('SA1', 4): (4, 0, 0)}
         self.assertEqual(self.selected(), expected)
         self.assertEqual(self.selected(), expected)
+
+    def test_volume_path_matching(self):
+        path = "/Volumes/energy_prod/bronze/nem_landing/NSW1/2024/01/PRICE_AND_DEMAND_202401_NSW1.CSV"
+        for raw in (path, "dbfs:" + path):
+            self.assertEqual(re.sub(NEM_DBFS_PREFIX, "", raw), path)
+        for other in ("dbfs:/Volumes/energy_prod/bronze/wem_landing/a.csv",
+                      "dbfs:/Volumes/energy_prod/bronze/nem_landing_backup/a.csv",
+                      "prefix/dbfs:" + path):
+            self.assertEqual(re.sub(NEM_DBFS_PREFIX, "", other), other)
+
+    def test_revision_keeps_full_bronze_lineage(self):
+        root = "/Volumes/energy_prod/bronze/nem_landing/VIC1/2026/12/"
+        name = "PRICE_AND_DEMAND_202612_VIC1.CSV"
+        revision = root + "revisions/" + "a" * 64 + "/" + name
+        for path, time in [(root + name, 1), (revision, 2)]:
+            landing = re.sub(NEM_DBFS_PREFIX, "", "dbfs:" + path)
+            self.db.execute("INSERT INTO nem_landing_times VALUES (?,?)", (landing, time))
+            self.db.execute("INSERT INTO nem_candidates VALUES ('VIC1',1,'TRADE',10,?,?,100)",
+                            (time, path))
+        self.assertEqual(self.db.execute(NEM_SELECTION).fetchone()["source_file"], revision)
 
     def test_late_discovery_and_region_isolation(self):
         self.add('new', 3, [('NSW1', 1, 3, 4)], ingested=10)
