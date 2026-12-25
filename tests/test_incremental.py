@@ -50,7 +50,9 @@ class IncrementalTests(unittest.TestCase):
         inc.run_incremental(self.now, 7, dry_run=True)
         for mock in (month, annual, day, auth):
             mock.assert_not_called()
-        day.side_effect = [HTTPError('local', 404, 'missing', {}, None), None]
+        missing = HTTPError('local', 404, 'missing', {}, None)
+        self.addCleanup(missing.close)
+        day.side_effect = [missing, None]
         with self.assertRaisesRegex(SystemExit, '2026-12-23'):
             inc.run_incremental(self.now, 2)
         self.assertEqual((month.call_count, annual.call_count, day.call_count), (4, 2, 2))

@@ -74,7 +74,19 @@ def check_rows(df):
         if i > 2:
             silver.append(before(c[1], {3:"# Generate quality",4:"demand_metrics = []",5:"# Profile each SCADA"}[i]))
         silver.append(before(c[transform], "# Inspect") + f"\ncheck_rows({frame})")
-        silver.append(c[merge].split("# Display")[0].strip())
+        merge_code = c[merge].split("# Display")[0].strip()
+        if i == 2:
+            silver.append((HERE / "nem_revisions.py").read_text(encoding="utf-8"))
+            silver.append("df_nem_silver = resolve_nem(spark, df_nem_silver, silver_table)")
+            # The helper orders the full Bronze history by landing time. Multiple
+            # snapshots can share a Spark ingestion timestamp or arrive out of order.
+            guard = "source.ingested_at > target.ingested_at\n    AND ("
+            if merge_code.count(guard) != 1:
+                raise ValueError("Review the NEM notebook MERGE guard before deploying.")
+            merge_code = merge_code.replace(guard, "(").replace(
+                "# Update only newer records with changed business values",
+                "# Update changed measurements after resolving landing order")
+        silver.append(merge_code)
     save("silver", silver)
     save("reconcile", [(HERE / "checks.py").read_text()])
 

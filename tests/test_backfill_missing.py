@@ -40,6 +40,7 @@ class BackfillTests(unittest.TestCase):
         self.assertTrue(b.transfer((("a",), upload, ()), object()))
         self.assertEqual(upload.call_count, 2)
         upload.side_effect = HTTPError("url",404,"missing",{},None)
+        self.addCleanup(upload.side_effect.close)
         self.assertFalse(b.transfer((("a",), upload, ()), object()))
 
     def test_dry_run(self):
