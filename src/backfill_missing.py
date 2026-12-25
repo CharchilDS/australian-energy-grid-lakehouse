@@ -1,6 +1,6 @@
 """Fill missing publication slots only. Use incremental.py for revisions."""
 import argparse
-from datetime import date, timedelta
+from datetime import date
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 
@@ -11,21 +11,14 @@ from backfill import REGIONS
 from ingest_nem import land_month
 from ingest_wem_annual import ACCOUNT_URL, CONTAINER, FEEDS, land_annual_csv
 from ingest_wem_scada import land_day
+from publications import publications
 
 
 def slots(start, end):
-    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-    for year, month in sorted({(d.year, d.month) for d in days}):
-        for region in REGIONS:
-            name = f"PRICE_AND_DEMAND_{year}{month:02}_{region}.CSV"
-            yield (f"nem/{region}/{year}/{month:02}/{name}",), land_month, (region, year, month)
-    for year in sorted({d.year for d in days}):
-        for feed, (_, prefix, _) in FEEDS.items():
-            yield (f"wem/{feed}/{year}/{prefix}-{year}.csv",), land_annual_csv, (feed, year)
-    for day in days:
-        base = f"wem/facility_scada/{day:%Y/%m/%d}/"
-        yield (base + f"FacilityScada_{day:%Y%m%d}.zip",
-               base + f"SCADA_{day}.json"), land_day, (day,)
+    uploaders = {"nem": land_month, "annual": land_annual_csv, "scada": land_day}
+    prefixes = {feed: spec[1] for feed, spec in FEEDS.items()}
+    for names, kind, args in publications(start, end, REGIONS, prefixes):
+        yield names, uploaders[kind], args
 
 
 def missing(plan, container):

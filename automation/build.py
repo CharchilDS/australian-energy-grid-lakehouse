@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from backfill_missing import slots
+from backfill_missing import slots, REGIONS, FEEDS
 
 START = date(2024, 1, 1)
 END = date(2026, 12, 17)
@@ -29,9 +29,10 @@ def before(s, marker):
     return s.split(marker, 1)[0].strip()
 
 
-def build(out):
+def build(out, *, daily=False):
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "databricks.yml", out / "databricks.yml")
+    if not daily:
+        shutil.copyfile(ROOT / "databricks.yml", out / "databricks.yml")
     setup = """from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 from functools import reduce
@@ -41,7 +42,12 @@ def require(ok, message):
     if not ok:
         raise ValueError(message)
 """
-    setup += f"start = date.fromisoformat('{START}')\nend = date.fromisoformat('{END}')\n"
+    setup += f"start = date.fromisoformat('{START}')\n"
+    if daily:
+        setup += (HERE / "coverage_date.py").read_text(encoding="utf-8")
+        setup += '\nend = coverage_date(dbutils.widgets.get("through_date"), start)\n'
+    else:
+        setup += f"end = date.fromisoformat('{END}')\n"
     def save(name, parts):
         content = "# Databricks notebook source\n" + SEP.join([setup] + parts) + "\n"
         for cell in content.split(SEP):
@@ -55,10 +61,15 @@ def require(ok, message):
     bronze = [stream(cells("bronze", f"0{i}")[1]) for i in range(1, 4)]
     sc = cells("bronze", "04")
     bronze += [stream(sc[2]), before(sc[3], "source_root ="), stream(sc[4])]
-    manifest = [list(names) for names, _, _ in slots(START, END)]
-    packed = base64.b64encode(zlib.compress(json.dumps(manifest).encode())).decode()
-    bronze += ["import base64, zlib, json\nmanifest = json.loads(zlib.decompress(base64.b64decode(" +
-               repr(packed) + ")))\n" + (HERE / "inventory.py").read_text()]
+    if daily:
+        prefixes = {feed: spec[1] for feed, spec in FEEDS.items()}
+        bronze.append((ROOT / "src/publications.py").read_text(encoding="utf-8"))
+        plan = f"manifest = [names for names, _, _ in publications(start, end, {REGIONS!r}, {prefixes!r})]"
+    else:
+        manifest = [list(names) for names, _, _ in slots(START, END)]
+        packed = base64.b64encode(zlib.compress(json.dumps(manifest).encode())).decode()
+        plan = f"import base64, zlib, json\nmanifest = json.loads(zlib.decompress(base64.b64decode({packed!r})))"
+    bronze.append(plan + "\n" + (HERE / "inventory.py").read_text())
     save("bronze", bronze)
 
     silver = ['''from delta.tables import DeltaTable
@@ -97,7 +108,11 @@ def check_rows(df):
             merge_code = "merge_scada(spark, df_scada_silver, silver_table)"
         silver.append(merge_code)
     save("silver", silver)
-    save("reconcile", [(HERE / "checks.py").read_text()])
+    checks = (HERE / "checks.py").read_text()
+    if daily:
+        checks = before(checks, "dbutils.notebook.exit(")
+        checks += "\n" + (HERE / "daily_checks.py").read_text(encoding="utf-8")
+    save("reconcile", [checks])
 
 
 if __name__ == "__main__":
