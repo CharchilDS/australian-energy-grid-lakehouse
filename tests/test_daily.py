@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -7,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "automation"))
 from build import ROOT, SEP, START, END, build
-from build_daily import build_daily
+from build_daily import build_daily, validate_daily
+import run
 from coverage_date import coverage_date
 from backfill_missing import slots
 
@@ -21,6 +25,36 @@ class DailyBundle(unittest.TestCase):
 
     def read(self, name):
         return (self.out / name).read_text(encoding="utf-8")
+
+    @patch("subprocess.run")
+    def test_isolated_validation(self, invoke):
+        invoke.return_value.returncode = 0
+        with patch.object(run, "WORK", self.out.parent), patch.object(
+            run, "workspace", return_value="https://test.invalid"
+        ), patch.dict(os.environ, DATABRICKS_CONFIG_PROFILE="other"):
+            validate_daily(self.out)
+            self.assertEqual(os.environ["DATABRICKS_CONFIG_PROFILE"], "other")
+        self.assertEqual([c.args[0] for c in invoke.call_args_list], [
+            ["databricks", "current-user", "me"],
+            ["databricks", "bundle", "validate", "--strict", "-t", "daily"],
+        ])
+        for call in invoke.call_args_list:
+            env = call.kwargs["env"]
+            self.assertNotIn("DATABRICKS_CONFIG_PROFILE", env)
+            self.assertEqual(env["DATABRICKS_AUTH_TYPE"], "azure-cli")
+            self.assertEqual(env["DATABRICKS_HOST"], "https://test.invalid")
+            self.assertEqual(Path(env["DATABRICKS_CONFIG_FILE"]).read_bytes(), b"")
+            self.assertEqual(call.kwargs["cwd"], self.out)
+
+    @patch("run.workspace_env", return_value={})
+    @patch("subprocess.run")
+    def test_validation_stops_at_failed_step(self, invoke, _):
+        for codes, label in [([1], "Workspace authentication"), ([0, 1], "Strict daily validation")]:
+            invoke.reset_mock()
+            invoke.side_effect = [subprocess.CompletedProcess([], code) for code in codes]
+            with self.assertRaisesRegex(SystemExit, label):
+                validate_daily(self.out)
+            self.assertEqual(invoke.call_count, len(codes))
 
     def test_graph_and_isolation(self):
         config = json.loads(self.read("databricks.yml"))

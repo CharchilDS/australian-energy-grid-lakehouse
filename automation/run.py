@@ -21,7 +21,7 @@ def cli(tool, *args, env=None, capture=True):
     exe = shutil.which(tool)
     if not exe:
         raise RuntimeError(f"Missing CLI: {tool}")
-    result = subprocess.run([exe, *map(str, args)], cwd=BUNDLE, env=env, check=True,
+    result = subprocess.run([exe, *map(str, args)], cwd=ROOT if tool == "az" else BUNDLE, env=env, check=True,
                             stdout=subprocess.PIPE if capture else None, encoding="utf-8")
     return result.stdout.strip() if capture else None
 
@@ -47,14 +47,22 @@ def save(path, data):
     tmp.replace(path)
 
 
-def execute():
+def workspace_env():
     host = workspace()
     print("Workspace:", host, flush=True)
-    env = {k:v for k,v in os.environ.items() if not k.startswith("DATABRICKS_")}
+    env = {k:v for k,v in os.environ.items() if not k.upper().startswith("DATABRICKS_")}
     empty = WORK / "empty.cfg"
     empty.touch()
+    if empty.stat().st_size:
+        raise ValueError("Expected an empty Databricks config at " + str(empty))
     env.update(DATABRICKS_HOST=host, DATABRICKS_AUTH_TYPE="azure-cli",
                DATABRICKS_CONFIG_FILE=str(empty.resolve()))
+    return env
+
+
+def execute():
+    env = workspace_env()
+    host = env["DATABRICKS_HOST"]
     def db(*args):
         return json.loads(cli("databricks",*args,"-o","json",env=env))
     def bundle(command):

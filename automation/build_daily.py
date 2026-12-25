@@ -1,4 +1,4 @@
-"""Compile the unscheduled daily Lakeflow bundle. No workspace calls."""
+"""Compile the unscheduled daily Lakeflow bundle offline or validate with Azure CLI sign-in."""
 import argparse
 import json
 import subprocess
@@ -45,6 +45,21 @@ def build_daily(out):
     (out / "databricks.yml").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
+def validate_daily(destination):
+    from run import workspace_env
+
+    env = workspace_env()
+    for label, args in (
+        ("Workspace authentication", ["current-user", "me"]),
+        ("Strict daily validation", ["bundle", "validate", "--strict", "-t", "daily"]),
+    ):
+        print(label, flush=True)
+        result = subprocess.run(["databricks", *args], cwd=destination, env=env,
+                                stdout=subprocess.DEVNULL if args[0] == "current-user" else None)
+        if result.returncode:
+            raise SystemExit(f"{label} failed. See the CLI diagnostic above.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate", action="store_true",
@@ -55,8 +70,7 @@ if __name__ == "__main__":
     print("Daily bundle compiled:", destination, flush=True)
     print(" -> ".join(STEPS), flush=True)
     if args.validate:
-        subprocess.run(["databricks", "bundle", "validate", "--strict", "-t", "daily"],
-                       cwd=destination, check=True)
+        validate_daily(destination)
         print("Workspace validation passed. No deployment, schedule or job run.")
     else:
         print("Offline only. No deployment, schedule or job run.")

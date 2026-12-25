@@ -2,6 +2,8 @@
 
 Run `python automation/build_daily.py` at the repository root to compile four notebook tasks and a generated databricks.yml in `.backfill-run/daily/`. Add `--validate` to check the daily target using the Databricks CLI and current credentials. Neither command deploys, schedules or starts a run. The repository-root bundle remains the historical backfill.
 
+Local validation discovers `adb-australian-energy-grid` in the selected Azure CLI subscription. It uses Azure CLI sign-in and an empty profile file for the child processes, checks identity, then runs strict bundle validation. Existing shell settings stay unchanged.
+
 The daily job starts after external landing succeeds. The caller must supply `through_date` in YYYY-MM-DD format using the latest requested SWIS trading day. Select it once for the run. Before noon Perth time the latest permitted day is two days ago, otherwise yesterday. An empty or future date fails before ingestion. This date specifies required coverage, not a filter on the data read.
 
 1. Bronze reuses the five Auto Loader checkpoints and checks expected source paths from 1 January 2024 through the requested day.
