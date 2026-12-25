@@ -4,7 +4,9 @@ Run `python automation/build_daily.py` at the repository root to compile four no
 
 Local validation discovers `adb-australian-energy-grid` in the selected Azure CLI subscription. It uses Azure CLI sign-in and an empty profile file for the child processes, checks identity, then runs strict bundle validation. Existing shell settings stay unchanged.
 
-The daily job starts after external landing succeeds. The caller must supply `through_date` in YYYY-MM-DD format using the latest requested SWIS trading day. Select it once for the run. Before noon Perth time the latest permitted day is two days ago, otherwise yesterday. An empty or future date fails before ingestion. This date specifies required coverage, not a filter on the data read.
+The daily job starts after external landing succeeds. Before noon Perth time the latest requested SWIS trading day is two days ago, otherwise yesterday. Preview reports this upper bound without reading the feed. Apply checks the landed annual demand CSVs for all 288 five-minute intervals per trading day from 08:00 AWST. Only an unpublished tail may shorten the target. Duplicate, off-grid, blank, missing interior or regressing coverage stops deployment.
+
+The runner sends the last complete candidate day as `through_date` to all tasks. Bronze and Silver retain later data. Reconciliation checks the candidate timeline and full-history integrity before Gold reads bounded session views. NEM uses AEST interval dates. WEM uses dispatch times before midnight UTC following the last trading day. The saved report separates `requested_through` from verified `through_date`. Pending days are revisited on the next manual refresh. A same-day rerun can revalidate existing coverage.
 
 1. Bronze reuses the five Auto Loader checkpoints and checks expected source paths from 1 January 2024 through the requested day.
 2. Silver resolves overlapping publications and merges measurements.
