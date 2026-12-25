@@ -14,3 +14,14 @@ The daily job starts after external landing succeeds. The caller must supply `th
 Provision the tables and view with the original notebooks before the first daily run. Apply view definition changes separately as the view owner. The daily identity needs no ownership or schema creation privileges for this refresh.
 
 This job shares production tables and checkpoints with the historical backfill. Do not overlap those jobs. The one-run limit applies only within the daily job. Validation failures do not roll back earlier Delta commits. Full-history checks may be expensive. Verify the workspace, identity grants, live rerun behaviour and cost before scheduling.
+
+## Manual GitHub refresh
+
+Use Actions > Manual lakehouse refresh > Run workflow on main. No schedule is enabled.
+The workflow tests the checked-out code, signs in through Azure OIDC, checks the workspace identity and validates the daily bundle. Preview reads the last successful date and prints the proposed publication checks. It skips AEMO requests, uploads, deployment and compute.
+
+Apply writes landing files and starts billable serverless compute. Check that the historical job is idle first. The CLI can detect only visible jobs and cannot lock out independent launches. The workflow tests for active jobs before landing and again before deployment. Do not run the historical launcher or original notebooks concurrently.
+
+The initial coverage baseline is 17 December 2026. Only a missing watermark blob triggers this fallback. Later runs read landing/_control/daily/last-success.json outside both ingestion prefixes. Each run revisits at least seven days for revisions. Review gaps over 31 trading days separately. One timestamp determines the plan and requested coverage. A missing source stops deployment, while already uploaded files remain available for a retry. Source availability alone cannot establish interval coverage.
+
+After a successful deployment the runner passes through_date to the daily job. It prints the Databricks run link and checks the four task results, the reported date, Silver to Gold counts and Duck Curve output before saving the reports and watermark in one conditional blob write. A conflicting write fails. On cancellation, timeout or a failed write, inspect the remote job and the last successful date before starting a new dispatch. GitHub cancellation does not guarantee that remote compute stopped. Apply rejects re-runs of the same GitHub dispatch.
