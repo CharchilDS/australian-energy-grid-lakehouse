@@ -1,6 +1,9 @@
-name: Manual lakehouse refresh
+name: Lakehouse refresh
 
 on:
+  # 06:00 UTC = 14:00 Perth. The gate below enforces 2027 only.
+  schedule:
+    - cron: '0 6 3,10 1 *'
   workflow_dispatch:
     inputs:
       mode:
@@ -18,9 +21,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  gate:
     if: github.repository == 'CharchilDS/australian-energy-grid-lakehouse' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.policy.outputs.mode }}
+      slot: ${{ steps.policy.outputs.slot }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - id: policy
+        env:
+          MANUAL_MODE: ${{ inputs.mode }}
+        run: python3 automation/refresh_policy.py
+
+  refresh:
+    needs: gate
+    if: needs.gate.outputs.mode == 'preview' || needs.gate.outputs.mode == 'apply'
+    runs-on: ubuntu-24.04
+    env:
+      REFRESH_MODE: ${{ needs.gate.outputs.mode }}
+      SCHEDULE_SLOT: ${{ needs.gate.outputs.slot }}
     timeout-minutes: 160
     permissions:
       contents: read
@@ -40,6 +63,8 @@ jobs:
       - uses: databricks/setup-cli@29d6ef6fff8633171b332ddf59dcf0989cb3c42f
         with:
           version: '1.28.0'
+      - name: Recheck date and attempt before Azure login
+        run: python automation/refresh_policy.py --verify
       - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -47,7 +72,6 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Validate and run selected mode
         env:
-          REFRESH_MODE: ${{ inputs.mode }}
           EXPECTED_CLIENT: ${{ vars.AZURE_CLIENT_ID }}
           DATABRICKS_HOST: https://adb-7405611333957210.10.azuredatabricks.net
           DATABRICKS_AUTH_TYPE: azure-cli

@@ -19,7 +19,16 @@ This job shares production tables and checkpoints with the historical backfill. 
 
 ## Manual GitHub refresh
 
-Use Actions > Manual lakehouse refresh > Run workflow on main. No schedule is enabled.
+Use Actions > Lakehouse refresh > Run workflow on main. Manual runs default to preview.
+
+GitHub requests Apply on 3 and 10 January 2027 at 14:00 Perth time (06:00 UTC).
+GitHub may delay or drop an event. A delayed run must still start on the same Perth date.
+The workflow checks the date and attempt before Azure sign-in. Cron has no year field,
+so future January events can run the offline gate only. Scheduled Azure access stops
+before 15 January 2027. Manual runs remain available. No Databricks schedule is enabled.
+An atomic blob at `landing/_control/daily/scheduled/YYYY-MM-DD.json` reserves each date
+before ingestion. It records an attempt, not success. Inspect failures and the success
+watermark before any manual recovery. There is no automatic retry of a claimed date.
 The workflow tests the checked-out code, signs in through Azure OIDC, checks the workspace identity and validates the daily bundle. Preview reads the last successful date and prints the proposed publication checks. It skips AEMO requests, uploads, deployment and compute.
 
 Apply writes landing files and starts billable serverless compute. Check that the historical job is idle first. The CLI can detect only visible jobs and cannot lock out independent launches. The workflow tests for active jobs before landing and again before deployment. Do not run the historical launcher or original notebooks concurrently.

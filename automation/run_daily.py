@@ -1,4 +1,4 @@
-"""Manual, main-only daily refresh. Preview by default."""
+"""Main-only refresh with manual preview and two scheduled Apply dates."""
 import argparse
 import json
 import os
@@ -9,7 +9,8 @@ import csv
 import io
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+from refresh_policy import verify
 from azure.identity import AzureCliCredential
 from azure.storage.blob import BlobClient
 
@@ -157,17 +158,28 @@ def refresh(blob, now, apply, run_id):
     print("Recorded successful coverage through", through)
 
 
+def claim_slot(credential, slot, run_id):
+    # An atomic create reserves the date even if the deployment later fails.
+    with BlobClient(ACCOUNT_URL, CONTAINER, f"_control/daily/scheduled/{slot}.json",
+                    credential=credential) as marker:
+        try:
+            marker.upload_blob(json.dumps({"date": slot, "run": run_id}).encode(), overwrite=False)
+        except ResourceExistsError:
+            print(f"Scheduled refresh already claimed for {slot}. Skipping duplicate.")
+            return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("preview", "apply"), default="preview")
     args = parser.parse_args()
     env = os.environ
     if (env["GITHUB_REPOSITORY"] != "CharchilDS/australian-energy-grid-lakehouse"
-            or env["GITHUB_REF"] != "refs/heads/main" or env["GITHUB_EVENT_NAME"] != "workflow_dispatch"
+            or env["GITHUB_REF"] != "refs/heads/main"
             or env["DATABRICKS_HOST"] != HOST or env["DATABRICKS_AUTH_TYPE"] != "azure-cli"):
-        raise SystemExit("Expected manual main workflow and project workspace")
-    if args.mode == "apply" and env["GITHUB_RUN_ATTEMPT"] != "1":
-        raise SystemExit("Inspect previous Databricks run before starting a new manual dispatch.")
+        raise SystemExit("Expected main workflow and project workspace")
+    verify(env, args.mode, datetime.now(timezone.utc))
     build_daily(OUT)
     me = db("current-user", "me")
     client = me.get("applicationId") or me.get("userName")
@@ -177,7 +189,15 @@ def main():
     with AzureCliCredential() as credential, BlobClient(
         ACCOUNT_URL, CONTAINER, STATE, credential=credential
     ) as blob:
-        refresh(blob, datetime.now(timezone.utc), args.mode == "apply", env["GITHUB_RUN_ID"])
+        now = datetime.now(timezone.utc)
+        verify(env, args.mode, now)
+        run_id = env["GITHUB_RUN_ID"]
+        slot = env.get("SCHEDULE_SLOT")
+        if slot:
+            if not claim_slot(credential, slot, run_id):
+                return
+            run_id = "scheduled-" + slot
+        refresh(blob, now, args.mode == "apply", run_id)
 
 
 if __name__ == "__main__":
